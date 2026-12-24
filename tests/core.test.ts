@@ -7,6 +7,7 @@ import { articleStatusUpdate, buildArticleDraft, isAdminMember, ManualArticleSch
 import { filterArticlesByCategory, filterSearchRecords, isKnownCategory, normalizeSearchQuery } from "@/lib/search";
 import { initialArticleStatus, isCronAuthorized } from "@/lib/publish-policy";
 import { filterFallbackTools, FALLBACK_TOOLS } from "@/lib/fallback-tools";
+import { buildFallbackArticle, categoryForFallbackArticle } from "@/lib/fallback-news";
 
 const originalFetch = globalThis.fetch;
 
@@ -146,6 +147,21 @@ describe("search and category filters", () => {
     expect(FALLBACK_TOOLS.every((tool) => tool.is_verified && tool.website_url.startsWith("https://"))).toBe(true);
     expect(filterFallbackTools("coding", "").map((tool) => tool.slug)).toContain("github-copilot");
     expect(filterFallbackTools("", "Assistants")).toHaveLength(3);
+  });
+
+  it("builds source-attributed fallback news without inventing article fields", () => {
+    const article = buildFallbackArticle({
+      title: "A new robotics research model",
+      link: "https://openai.com/index/robotics-model",
+      isoDate: "2026-12-24T10:00:00.000Z",
+      contentSnippet: "<p>Researchers published a new model for robotic planning.</p>"
+    }, { name: "OpenAI", homepage: "https://openai.com" });
+    expect(article.canonical_url).toBe("https://openai.com/index/robotics-model");
+    expect(article.source_published_at).toBe("2026-12-24T10:00:00.000Z");
+    expect(article.sources?.name).toBe("OpenAI");
+    expect(article.summary).toContain("robotic planning");
+    expect(article.explanation).toBeNull();
+    expect(categoryForFallbackArticle("Robotics and agents", "")).toBe("robotics");
   });
 });
 

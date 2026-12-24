@@ -1,5 +1,5 @@
 const APPROVED_FEED_HOSTS = new Set([
-  "openai.com", "anthropic.com", "google.com", "deepmind.google", "microsoft.com",
+  "openai.com", "anthropic.com", "google.com", "blog.google", "deepmind.google", "microsoft.com",
   "meta.com", "nvidia.com", "huggingface.co", "arxiv.org", "techcrunch.com"
 ]);
 

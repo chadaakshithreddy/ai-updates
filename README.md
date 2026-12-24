@@ -62,6 +62,8 @@ Open `http://localhost:3000`. If Supabase is not configured, public pages still 
 
 The feed registry starts empty. Before adding a source, verify the feed URL on the publisher's own website, confirm its terms permit feed ingestion, and configure its name and official homepage in **Admin → Source registry**. Feed URLs must use HTTPS and a domain in the maintained allowlist in `lib/urls.ts` (OpenAI, Anthropic, Google/DeepMind, Microsoft, Meta, NVIDIA, Hugging Face, arXiv, or TechCrunch). The list permits hostnames, not guessed feed paths. Source records default to disabled.
 
+When Supabase is not configured or no database articles exist, the public site uses a bounded live fallback feed for source-attributed OpenAI, Google AI, TechCrunch AI, and Hugging Face reporting. These fallback items use publisher titles, publication dates, excerpts, and canonical URLs only; they are never invented or presented as Gemini-generated analysis. Supabase remains the authoritative data source once articles and tools are migrated and configured.
+
 For each enabled feed the collector:
 
 - rejects unapproved hosts and redirects, enforces time and response-size limits, and accepts only XML/RSS/Atom responses;

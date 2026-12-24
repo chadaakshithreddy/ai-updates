@@ -2,6 +2,7 @@ import "server-only";
 import { createPublicClient } from "@/lib/supabase/public";
 import type { Article, ToolListing } from "@/lib/types";
 import { FALLBACK_TOOLS, filterFallbackTools } from "@/lib/fallback-tools";
+import { getFallbackArticles } from "@/lib/fallback-news";
 
 function isUnavailableError(error: unknown) {
   if (error instanceof TypeError) return true;
@@ -21,7 +22,10 @@ export async function getPublishedArticles(options: {
   offset?: number;
 } = {}): Promise<Article[]> {
   const supabase = createPublicClient();
-  if (!supabase) return [];
+  if (!supabase) {
+    const fallback = await getFallbackArticles(options.limit ?? 24);
+    return filterFallbackArticles(fallback, options);
+  }
   try {
     let query = supabase
       .from("articles")
@@ -35,19 +39,57 @@ export async function getPublishedArticles(options: {
     }
     const { data, error } = await query;
     if (error) {
-      if (isUnavailableError(error)) return [];
+      if (isUnavailableError(error)) {
+        const fallback = await getFallbackArticles(options.limit ?? 24);
+        return filterFallbackArticles(fallback, options);
+      }
       throw new Error(`Could not load published articles: ${error.message}`);
     }
-    return (data ?? []) as unknown as Article[];
+    const databaseArticles = (data ?? []) as unknown as Article[];
+    if (databaseArticles.length >= (options.limit ?? 12)) return databaseArticles;
+    const fallback = await getFallbackArticles(Math.max(24, options.limit ?? 24));
+    const merged = [...databaseArticles];
+    const knownUrls = new Set(databaseArticles.map((article) => article.canonical_url));
+    for (const article of filterFallbackArticles(fallback, options)) {
+      if (!knownUrls.has(article.canonical_url)) {
+        merged.push(article);
+        knownUrls.add(article.canonical_url);
+      }
+    }
+    return merged
+      .sort((left, right) => Date.parse(right.published_at || right.created_at) - Date.parse(left.published_at || left.created_at))
+      .slice((options.offset ?? 0), (options.offset ?? 0) + (options.limit ?? 12));
   } catch (error) {
-    if (isUnavailableError(error)) return [];
+    if (isUnavailableError(error)) {
+      const fallback = await getFallbackArticles(options.limit ?? 24);
+      return filterFallbackArticles(fallback, options);
+    }
     throw error;
   }
 }
 
+function filterFallbackArticles(
+  articles: Article[],
+  options: { category?: string; search?: string; limit?: number; offset?: number }
+) {
+  const searchTerms = options.search?.trim().toLocaleLowerCase("en").split(/\s+/).filter(Boolean) ?? [];
+  const filtered = articles.filter((article) => {
+    if (options.category && article.categories?.slug !== options.category) return false;
+    if (!searchTerms.length) return true;
+    const text = [article.title, article.summary, article.categories?.name, article.sources?.name]
+      .filter(Boolean).join(" ").toLocaleLowerCase("en");
+    return searchTerms.every((term) => text.includes(term));
+  });
+  const offset = options.offset ?? 0;
+  const limit = options.limit ?? 12;
+  return filtered.slice(offset, offset + limit);
+}
+
 export async function getArticleBySlug(slug: string): Promise<Article | null> {
   const supabase = createPublicClient();
-  if (!supabase) return null;
+  if (!supabase) {
+    return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+  }
   try {
     const { data, error } = await supabase
       .from("articles")
@@ -56,12 +98,17 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
       .eq("status", "published")
       .maybeSingle();
     if (error) {
-      if (isUnavailableError(error)) return null;
+      if (isUnavailableError(error)) {
+        return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+      }
       throw new Error(`Could not load article: ${error.message}`);
     }
-    return data as unknown as Article | null;
+    if (data) return data as unknown as Article;
+    return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
   } catch (error) {
-    if (isUnavailableError(error)) return null;
+    if (isUnavailableError(error)) {
+      return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+    }
     throw error;
   }
 }
@@ -129,17 +176,47 @@ export async function getDailyEdition(): Promise<{
   articles: Article[];
 } | null> {
   const supabase = createPublicClient();
-  if (!supabase) return null;
+  if (!supabase) {
+    const articles = await getFallbackArticles(5);
+    if (!articles.length) return null;
+    return {
+      id: "fallback-daily-edition",
+      edition_date: new Date().toISOString().slice(0, 10),
+      title: "The AI Updates daily edition",
+      summary: articles.map((article) => article.title).join(" · ").slice(0, 700),
+      articles
+    };
+  }
   try {
     const today = new Date().toISOString().slice(0, 10);
     const { data: edition, error } = await supabase.from("daily_editions")
       .select("id, edition_date, title, summary, article_ids")
       .eq("edition_date", today).eq("is_published", true).maybeSingle();
     if (error) {
-      if (isUnavailableError(error)) return null;
+      if (isUnavailableError(error)) {
+        const articles = await getFallbackArticles(5);
+        if (!articles.length) return null;
+        return {
+          id: "fallback-daily-edition",
+          edition_date: new Date().toISOString().slice(0, 10),
+          title: "The AI Updates daily edition",
+          summary: articles.map((article) => article.title).join(" · ").slice(0, 700),
+          articles
+        };
+      }
       throw new Error(`Could not load daily edition: ${error.message}`);
     }
-    if (!edition || !edition.article_ids.length) return null;
+    if (!edition || !edition.article_ids.length) {
+      const articles = await getFallbackArticles(5);
+      if (!articles.length) return null;
+      return {
+        id: "fallback-daily-edition",
+        edition_date: new Date().toISOString().slice(0, 10),
+        title: "The AI Updates daily edition",
+        summary: articles.map((article) => article.title).join(" · ").slice(0, 700),
+        articles
+      };
+    }
     const { data: articles, error: articleError } = await supabase.from("articles")
       .select("*, categories(name, slug), sources(name, homepage_url)")
       .in("id", edition.article_ids).eq("status", "published");
@@ -153,7 +230,17 @@ export async function getDailyEdition(): Promise<{
     });
     return { ...edition, articles: ordered };
   } catch (error) {
-    if (isUnavailableError(error)) return null;
+    if (isUnavailableError(error)) {
+      const articles = await getFallbackArticles(5);
+      if (!articles.length) return null;
+      return {
+        id: "fallback-daily-edition",
+        edition_date: new Date().toISOString().slice(0, 10),
+        title: "The AI Updates daily edition",
+        summary: articles.map((article) => article.title).join(" · ").slice(0, 700),
+        articles
+      };
+    }
     throw error;
   }
 }
