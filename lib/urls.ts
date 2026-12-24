@@ -1,6 +1,7 @@
 const APPROVED_FEED_HOSTS = new Set([
   "openai.com", "anthropic.com", "google.com", "blog.google", "deepmind.google", "microsoft.com",
-  "meta.com", "nvidia.com", "huggingface.co", "arxiv.org", "techcrunch.com"
+  "meta.com", "about.fb.com", "nvidia.com", "huggingface.co", "arxiv.org", "techcrunch.com",
+  "bair.berkeley.edu", "technologyreview.com"
 ]);
 
 export function validateExternalUrl(raw: string, allowedHosts: ReadonlySet<string> = APPROVED_FEED_HOSTS): URL {

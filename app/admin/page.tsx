@@ -23,11 +23,13 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   if (!auth.authorized) redirect("/admin/login");
   const params = await searchParams;
   const db = auth.service;
-  const [articlesResult, pendingCount, publishedCount, sourceCount, sourcesResult, logsResult, eventLogsResult, categories, sourceRows] = await Promise.all([
+  const [articlesResult, articleCount, pendingCount, publishedCount, sourceCount, toolCount, sourcesResult, logsResult, eventLogsResult, categories, sourceRows] = await Promise.all([
     db.from("articles").select("id, title, slug, status, created_at, canonical_url, source_published_at, summary, explanation, what_happened, why_it_matters, category_id, source_id, categories(name), sources(name)").order("created_at", { ascending: false }).limit(80),
+    db.from("articles").select("id", { count: "exact", head: true }),
     db.from("articles").select("id", { count: "exact", head: true }).eq("status", "pending_review"),
     db.from("articles").select("id", { count: "exact", head: true }).eq("status", "published"),
     db.from("sources").select("id", { count: "exact", head: true }),
+    db.from("ai_tools").select("id", { count: "exact", head: true }),
     db.from("sources").select("id, name, feed_url, homepage_url, is_enabled, last_fetched_at, last_error").order("name"),
     db.from("automation_logs").select("id, status, level, message, started_at, finished_at, articles_added, articles_review, error_count").is("run_id", null).order("started_at", { ascending: false }).limit(10),
     db.from("automation_logs").select("id, run_id, source_id, level, message, usage_json, created_at").not("run_id", "is", null).order("created_at", { ascending: false }).limit(20),
@@ -50,11 +52,16 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </div>
       </header>
       {params.error && <p role="alert" className="mt-5 rounded-xl border border-orange/40 bg-white p-4 text-sm text-orange-dark">Action could not be completed ({params.error}). Review the form and source settings, then try again.</p>}
-      <section className="mt-7 grid gap-3 sm:grid-cols-3">
-        {[["Awaiting review", pendingCount.count ?? 0, Clock3], ["Published stories", publishedCount.count ?? 0, Check], ["Configured sources", sourceCount.count ?? 0, Database]].map(([label, count, Icon]) => {
-          const IconComponent = Icon as typeof Clock3;
-          return <div key={String(label)} className="rounded-2xl border border-line bg-white p-5"><div className="flex items-center justify-between"><span className="text-sm text-muted">{String(label)}</span><IconComponent className="text-orange-dark" size={18} /></div><p className="font-display mt-3 text-4xl font-semibold tracking-[-.06em]">{Number(count)}</p></div>;
-        })}
+      <section className="mt-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        {[
+          { label: "All articles", count: articleCount.count ?? 0, Icon: Database },
+          { label: "Awaiting review", count: pendingCount.count ?? 0, Icon: Clock3 },
+          { label: "Published stories", count: publishedCount.count ?? 0, Icon: Check },
+          { label: "Configured sources", count: sourceCount.count ?? 0, Icon: Database },
+          { label: "AI tools", count: toolCount.count ?? 0, Icon: Database }
+        ].map(({ label, count, Icon }) => (
+          <div key={label} className="rounded-2xl border border-line bg-white p-5"><div className="flex items-center justify-between"><span className="text-sm text-muted">{label}</span><Icon className="text-orange-dark" size={18} /></div><p className="font-display mt-3 text-4xl font-semibold tracking-[-.06em]">{count}</p></div>
+        ))}
       </section>
       <section className="mt-10">
         <div className="mb-4 flex items-end justify-between"><div><p className="eyebrow">Editorial queue</p><h2 className="font-display mt-1 text-2xl font-semibold tracking-[-.05em]">Stories & drafts</h2></div><span className="text-xs text-muted">All statuses · latest 80</span></div>

@@ -2,7 +2,8 @@ import "server-only";
 import { createPublicClient } from "@/lib/supabase/public";
 import type { Article, ToolListing } from "@/lib/types";
 import { FALLBACK_TOOLS, filterFallbackTools } from "@/lib/fallback-tools";
-import { getFallbackArticles } from "@/lib/fallback-news";
+import { FALLBACK_ARTICLE_LIMIT, getFallbackArticles } from "@/lib/fallback-news";
+import { findDuplicate } from "@/lib/dedupe";
 
 function isUnavailableError(error: unknown) {
   if (error instanceof TypeError) return true;
@@ -22,17 +23,21 @@ export async function getPublishedArticles(options: {
   offset?: number;
 } = {}): Promise<Article[]> {
   const supabase = createPublicClient();
+  const offset = options.offset ?? 0;
+  const limit = options.limit ?? 12;
   if (!supabase) {
-    const fallback = await getFallbackArticles(options.limit ?? 24);
+    const fallback = await getFallbackArticles(FALLBACK_ARTICLE_LIMIT);
     return filterFallbackArticles(fallback, options);
   }
   try {
+    const rangeStart = offset >= 1000 ? offset : 0;
+    const rangeEnd = offset >= 1000 ? offset + limit - 1 : Math.min(offset + limit - 1, 999);
     let query = supabase
       .from("articles")
       .select("*, categories!inner(name, slug), sources(name, homepage_url)")
       .eq("status", "published")
       .order("published_at", { ascending: false, nullsFirst: false })
-      .range(options.offset ?? 0, (options.offset ?? 0) + (options.limit ?? 12) - 1);
+      .range(rangeStart, rangeEnd);
     if (options.category) query = query.eq("categories.slug", options.category);
     if (options.search?.trim()) {
       query = query.textSearch("search_vector", options.search.trim(), { type: "websearch", config: "english" });
@@ -40,32 +45,45 @@ export async function getPublishedArticles(options: {
     const { data, error } = await query;
     if (error) {
       if (isUnavailableError(error)) {
-        const fallback = await getFallbackArticles(options.limit ?? 24);
+        const fallback = await getFallbackArticles(FALLBACK_ARTICLE_LIMIT);
         return filterFallbackArticles(fallback, options);
       }
       throw new Error(`Could not load published articles: ${error.message}`);
     }
     const databaseArticles = (data ?? []) as unknown as Article[];
-    if (databaseArticles.length >= (options.limit ?? 12)) return databaseArticles;
-    const fallback = await getFallbackArticles(Math.max(24, options.limit ?? 24));
+    if (offset >= 1000) return databaseArticles;
+    const fallback = await getFallbackArticles(FALLBACK_ARTICLE_LIMIT);
     const merged = [...databaseArticles];
-    const knownUrls = new Set(databaseArticles.map((article) => article.canonical_url));
-    for (const article of filterFallbackArticles(fallback, options)) {
-      if (!knownUrls.has(article.canonical_url)) {
+    for (const article of filterFallbackArticles(fallback, { ...options, offset: 0, limit: 200 })) {
+      if (!findDuplicate({ title: article.title, link: article.canonical_url }, merged.map((item) => ({
+        title: item.title,
+        canonical_url: item.canonical_url
+      })))) {
         merged.push(article);
-        knownUrls.add(article.canonical_url);
       }
     }
     return merged
-      .sort((left, right) => Date.parse(right.published_at || right.created_at) - Date.parse(left.published_at || left.created_at))
-      .slice((options.offset ?? 0), (options.offset ?? 0) + (options.limit ?? 12));
+      .sort((left, right) => Date.parse(right.source_published_at || right.published_at || right.created_at) - Date.parse(left.source_published_at || left.published_at || left.created_at))
+      .slice(offset, offset + limit);
   } catch (error) {
     if (isUnavailableError(error)) {
-      const fallback = await getFallbackArticles(options.limit ?? 24);
+      const fallback = await getFallbackArticles(FALLBACK_ARTICLE_LIMIT);
       return filterFallbackArticles(fallback, options);
     }
     throw error;
   }
+}
+
+export async function getTrendingArticles(limit = 3): Promise<Article[]> {
+  const fallback = await getFallbackArticles(FALLBACK_ARTICLE_LIMIT);
+  return fallback
+    .filter((article) => (article.coverage_count ?? 0) > 1)
+    .sort((left, right) =>
+      (right.coverage_count ?? 0) - (left.coverage_count ?? 0) ||
+      Date.parse(right.source_published_at || right.published_at || right.created_at) -
+        Date.parse(left.source_published_at || left.published_at || left.created_at)
+    )
+    .slice(0, limit);
 }
 
 function filterFallbackArticles(
@@ -76,7 +94,7 @@ function filterFallbackArticles(
   const filtered = articles.filter((article) => {
     if (options.category && article.categories?.slug !== options.category) return false;
     if (!searchTerms.length) return true;
-    const text = [article.title, article.summary, article.categories?.name, article.sources?.name]
+    const text = [article.title, article.summary, article.categories?.name, article.sources?.name, ...(article.tags || [])]
       .filter(Boolean).join(" ").toLocaleLowerCase("en");
     return searchTerms.every((term) => text.includes(term));
   });
@@ -88,7 +106,7 @@ function filterFallbackArticles(
 export async function getArticleBySlug(slug: string): Promise<Article | null> {
   const supabase = createPublicClient();
   if (!supabase) {
-    return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+    return (await getFallbackArticles(FALLBACK_ARTICLE_LIMIT)).find((article) => article.slug === slug) ?? null;
   }
   try {
     const { data, error } = await supabase
@@ -99,15 +117,15 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
       .maybeSingle();
     if (error) {
       if (isUnavailableError(error)) {
-        return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+        return (await getFallbackArticles(FALLBACK_ARTICLE_LIMIT)).find((article) => article.slug === slug) ?? null;
       }
       throw new Error(`Could not load article: ${error.message}`);
     }
     if (data) return data as unknown as Article;
-    return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+    return (await getFallbackArticles(FALLBACK_ARTICLE_LIMIT)).find((article) => article.slug === slug) ?? null;
   } catch (error) {
     if (isUnavailableError(error)) {
-      return (await getFallbackArticles(100)).find((article) => article.slug === slug) ?? null;
+      return (await getFallbackArticles(FALLBACK_ARTICLE_LIMIT)).find((article) => article.slug === slug) ?? null;
     }
     throw error;
   }
@@ -127,7 +145,11 @@ export async function getTools(options: { search?: string; category?: string } =
       throw new Error(`Could not load AI tools: ${error.message}`);
     }
     const tools = (data ?? []) as ToolListing[];
-    return tools.length ? tools : filterFallbackTools(options.search, options.category);
+    const merged = new Map(filterFallbackTools(options.search, options.category).map((tool) => [tool.slug, tool]));
+    for (const tool of tools) merged.set(tool.slug, tool);
+    return [...merged.values()].sort((left, right) =>
+      Number(right.is_featured) - Number(left.is_featured) || left.name.localeCompare(right.name)
+    );
   } catch (error) {
     if (isUnavailableError(error)) return filterFallbackTools(options.search, options.category);
     throw error;

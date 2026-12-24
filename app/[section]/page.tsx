@@ -17,16 +17,20 @@ export async function generateMetadata({ params }: { params: Promise<{ section: 
   return category ? { title: category.name, description: category.description } : {};
 }
 
-export default async function TopicPage({ params, searchParams }: { params: Promise<{ section: string }>; searchParams: Promise<{ q?: string; category?: string }> }) {
+export default async function TopicPage({ params, searchParams }: { params: Promise<{ section: string }>; searchParams: Promise<{ q?: string; category?: string; page?: string }> }) {
   const { section } = await params;
   const category = getCategory(section);
   if (!category) notFound();
   const query = await searchParams;
-  const [articles, tools, allTools] = await Promise.all([
-    getPublishedArticles({ category: section, search: section === "tools" ? query.q : undefined, limit: 18 }),
+  const pageSize = 12;
+  const page = Math.max(1, Math.min(1000, Number(query.page) || 1));
+  const [articleResults, tools, allTools] = await Promise.all([
+    getPublishedArticles({ category: section, search: section === "tools" ? query.q : undefined, limit: pageSize + 1, offset: (page - 1) * pageSize }),
     section === "tools" ? getTools({ search: query.q, category: query.category }) : Promise.resolve([]),
     section === "tools" ? getTools() : Promise.resolve([])
   ]);
+  const hasOlder = articleResults.length > pageSize;
+  const articles = articleResults.slice(0, pageSize);
   return (
     <div className="page-wrap py-12 md:py-16">
       <Link href="/latest" className="text-xs font-semibold text-orange-dark">← All AI updates</Link>
@@ -47,6 +51,10 @@ export default async function TopicPage({ params, searchParams }: { params: Prom
       <section className="mt-12">
         <div className="mb-5 flex items-end justify-between"><h2 className="section-title">Stories</h2><Link href="/search" className="inline-flex items-center gap-1 text-sm font-semibold text-orange-dark">Search <ArrowRight size={15} /></Link></div>
         {articles.length ? <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{articles.map((article) => <ArticleCard key={article.id} article={article} />)}</div> : <div className="rounded-2xl border border-dashed border-line bg-white/70 p-10 text-center"><p className="font-display text-2xl font-semibold tracking-[-.04em]">No stories in this section yet.</p><p className="mt-2 text-sm text-muted">As soon as a verified story is ready, it will appear here.</p></div>}
+        <div className="mt-8 flex justify-between">
+          {page > 1 ? <Link className="focus-ring rounded-full border border-line px-4 py-2 text-sm" href={`/${section}?page=${page - 1}`}>← Newer</Link> : <span />}
+          {hasOlder && <Link className="focus-ring rounded-full border border-line px-4 py-2 text-sm" href={`/${section}?page=${page + 1}`}>Older →</Link>}
+        </div>
       </section>
     </div>
   );

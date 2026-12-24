@@ -15,6 +15,8 @@ export function ToolCard({ tool }: { tool: ToolListing }) {
       <p className="mt-1 text-[.68rem] font-semibold uppercase tracking-wide text-muted">{tool.is_verified ? "Verified listing" : "Unverified listing"}</p>
       {tool.category && <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-orange-dark">{tool.category}</p>}
       <p className="mt-3 flex-1 text-sm leading-6 text-muted">{tool.description}</p>
+      {tool.features?.length ? <ul className="mt-3 list-disc space-y-1 pl-4 text-xs text-muted">{tool.features.slice(0, 2).map((feature) => <li key={feature}>{feature}</li>)}</ul> : null}
+      <p className="mt-3 text-xs text-muted">Pricing: {tool.pricing_model && tool.pricing_model !== "unknown" ? tool.pricing_model : "not verified"}</p>
       <a href={tool.website_url} target="_blank" rel="noopener noreferrer" className="focus-ring mt-5 inline-flex items-center gap-2 self-start rounded-full border border-line px-4 py-2 text-sm font-semibold transition hover:border-orange hover:text-orange-dark">
         Visit website <ExternalLink size={14} />
       </a>

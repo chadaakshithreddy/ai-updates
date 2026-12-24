@@ -14,6 +14,15 @@ export function canonicalizeUrl(value: string) {
   return url.toString().replace(/\/$/, "");
 }
 
+export function areHeadlinesSimilar(left: string, right: string) {
+  const leftTokens = new Set(normalizeHeadline(left).split(" ").filter((token) => token.length > 2));
+  const rightTokens = new Set(normalizeHeadline(right).split(" ").filter((token) => token.length > 2));
+  if (leftTokens.size < 4 || rightTokens.size < 4) return false;
+  const intersection = [...leftTokens].filter((token) => rightTokens.has(token)).length;
+  const union = new Set([...leftTokens, ...rightTokens]).size;
+  return union > 0 && intersection / union >= 0.82;
+}
+
 export function findDuplicate(
   item: Pick<FeedItem, "title" | "link">,
   existing: Array<{ title: string; canonical_url: string }>
@@ -30,8 +39,11 @@ export function findDuplicate(
     try {
       existingUrl = canonicalizeUrl(article.canonical_url);
     } catch {
-      return normalizeHeadline(article.title) === normalized;
+      return normalizeHeadline(article.title) === normalized ||
+        areHeadlinesSimilar(article.title, item.title);
     }
-    return existingUrl === canonical || normalizeHeadline(article.title) === normalized;
+    return existingUrl === canonical ||
+      normalizeHeadline(article.title) === normalized ||
+      areHeadlinesSimilar(article.title, item.title);
   });
 }

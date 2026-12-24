@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowDownRight, ArrowRight, BookOpenText, Sparkles } from "lucide-react";
 import { CATEGORIES } from "@/lib/categories";
-import { getPublishedArticles, getTools, getDailyEdition } from "@/lib/data";
+import { getPublishedArticles, getTools, getDailyEdition, getTrendingArticles } from "@/lib/data";
 import { ArticleCard } from "@/components/article-card";
 import { SectionHeading } from "@/components/section-heading";
 import { NewsletterForm } from "@/components/newsletter-form";
@@ -11,16 +11,19 @@ import { FadeIn } from "@/components/fade-in";
 export const revalidate = 300;
 
 export default async function HomePage() {
-  const [articles, tools, edition] = await Promise.all([
+  const [articles, tools, edition, topicArticles, trending] = await Promise.all([
     getPublishedArticles({ limit: 12 }),
     getTools(),
-    getDailyEdition()
+    getDailyEdition(),
+    Promise.all(CATEGORIES.filter((category) => category.slug !== "tools")
+      .map((category) => getPublishedArticles({ category: category.slug, limit: 2 }))),
+    getTrendingArticles()
   ]);
   const featured = articles[0];
   const recent = featured ? articles.slice(1, 4) : articles.slice(0, 3);
   const featuredTools = tools.slice(0, 3);
   const topicShelves = CATEGORIES.filter((category) => category.slug !== "tools")
-    .map((category) => ({ category, articles: articles.filter((article) => article.categories?.slug === category.slug).slice(0, 2) }))
+    .map((category, index) => ({ category, articles: topicArticles[index] }))
     .filter((shelf) => shelf.articles.length);
 
   return (
@@ -120,6 +123,15 @@ export default async function HomePage() {
       <section className="page-wrap pb-16">
         <SectionHeading title="The latest" description="Fresh reporting, original context, and links back to the source." href="/latest" />
         {articles.length ? <div className="grid gap-5 md:grid-cols-3">{articles.slice(0, 3).map((article) => <ArticleCard key={article.id} article={article} />)}</div> : <p className="rounded-xl bg-white px-5 py-6 text-sm text-muted">New stories will appear here after editorial review.</p>}
+      </section>
+
+      <section className="page-wrap pb-16">
+        <SectionHeading title="Trending AI stories" description="Ranked by coverage across independent publishers, not clicks or page views." href="/latest" />
+        {trending.length ? (
+          <div className="grid gap-5 md:grid-cols-3">{trending.map((article) => <ArticleCard key={article.id} article={article} />)}</div>
+        ) : (
+          <p className="rounded-xl border border-dashed border-line bg-white px-5 py-6 text-sm leading-6 text-muted">There is not enough cross-publisher coverage to identify a trend yet. We do not invent popularity rankings.</p>
+        )}
       </section>
 
       {topicShelves.length > 0 && <section className="page-wrap pb-16">

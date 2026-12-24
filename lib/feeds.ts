@@ -3,27 +3,52 @@ import Parser from "rss-parser";
 import type { FeedItem } from "@/lib/types";
 import { validateExternalUrl } from "@/lib/urls";
 
-const parser = new Parser();
+const parser = new Parser({
+  customFields: { item: ["media:content", "media:thumbnail"] }
+});
 
-export async function parseFeed(feedUrl: string): Promise<FeedItem[]> {
+function textValue(value: unknown, maxLength: number): string | undefined {
+  if (typeof value === "string") return value.trim().slice(0, maxLength) || undefined;
+  if (Array.isArray(value)) return textValue(value[0], maxLength);
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return textValue(record.name ?? record._ ?? record.value ?? record.text, maxLength);
+  }
+  return undefined;
+}
+
+function mediaUrl(value: unknown): string | undefined {
+  const first = Array.isArray(value) ? value[0] : value;
+  if (!first || typeof first !== "object") return undefined;
+  const record = first as Record<string, unknown>;
+  if (typeof record.url === "string") return record.url;
+  const attributes = record.$;
+  if (attributes && typeof attributes === "object" && "url" in attributes) {
+    const url = (attributes as { url?: unknown }).url;
+    return typeof url === "string" ? url : undefined;
+  }
+  return undefined;
+}
+
+export async function parseFeed(feedUrl: string, timeoutMs = 10000, maxAttempts = 2): Promise<FeedItem[]> {
   const url = validateExternalUrl(feedUrl);
   let response: Response | undefined;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       response = await fetch(url, {
         redirect: "error",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: {
           "User-Agent": "AIUpdatesNewsBot/1.0",
           Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml"
         }
       });
       if (response.status !== 429 && response.status < 500) break;
-      if (attempt === 1) break;
+      if (attempt === maxAttempts - 1) break;
       const retryAfter = Number(response.headers.get("retry-after"));
       await new Promise((resolve) => setTimeout(resolve, Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter * 1000, 3000) : 500));
     } catch (error) {
-      if (attempt === 1) throw error;
+      if (attempt === maxAttempts - 1) throw error;
       await new Promise((resolve) => setTimeout(resolve, 350));
     }
   }
@@ -57,14 +82,30 @@ export async function parseFeed(feedUrl: string): Promise<FeedItem[]> {
   const xml = new TextDecoder().decode(bytes);
   const feed = await parser.parseString(xml);
   return feed.items.slice(0, 100).flatMap((item) => {
-    if (!item.title || !item.link) return [];
+    const title = textValue(item.title, 500);
+    const link = textValue(item.link, 2000);
+    if (!title || !link) return [];
+    const extended = item as typeof item & Record<string, unknown>;
+    const enclosure = item.enclosure;
+    const enclosureUrl = enclosure?.type?.startsWith("image/")
+      ? enclosure.url
+      : undefined;
+    const imageUrl = enclosureUrl ||
+      mediaUrl(extended["media:thumbnail"]) ||
+      mediaUrl(extended["media:content"]);
+    const categories = Array.isArray(item.categories)
+      ? item.categories.flatMap((category) => textValue(category, 120) ?? []).slice(0, 12)
+      : [];
     return [{
-      title: item.title.trim().slice(0, 500),
-      link: item.link,
-      isoDate: item.isoDate || item.pubDate,
-      contentSnippet: item.contentSnippet?.slice(0, 9000),
-      content: item.content?.slice(0, 9000),
-      enclosure: item.enclosure ? { url: item.enclosure.url } : undefined
+      title,
+      link,
+      isoDate: textValue(item.isoDate || item.pubDate, 100),
+      author: textValue(item.creator, 160),
+      categories,
+      imageUrl,
+      contentSnippet: textValue(item.contentSnippet, 9000),
+      content: textValue(item.content, 9000),
+      enclosure: imageUrl ? { url: imageUrl } : undefined
     }];
   });
 }

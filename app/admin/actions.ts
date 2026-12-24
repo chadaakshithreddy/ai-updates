@@ -98,6 +98,7 @@ export async function updateArticle(formData: FormData) {
   const { error } = await auth.service.from("articles").update({
     title, summary, explanation: explanation || null,
     what_happened: whatHappened || null, why_it_matters: whyItMatters || null,
+    summary_origin: "editor_written",
     canonical_url: canonicalUrl, category_id: categoryId, source_id: sourceId,
     source_published_at: sourcePublicationTimestamp(parsed.data.sourcePublishedDate)
   }).eq("id", id);

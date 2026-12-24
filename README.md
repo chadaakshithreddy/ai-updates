@@ -2,7 +2,7 @@
 
 AI Updates is a working editorial news and discovery application built with Next.js App Router, React, TypeScript, Tailwind CSS, Supabase, and Gemini. It includes a public magazine, searchable stories and tool directory, private editor workspace, publisher-feed collection pipeline, newsletter confirmation/unsubscribe flow, and a protected daily scheduler.
 
-The app intentionally does not ship fabricated stories, demo headlines, guessed feeds, or fake tool listings. With no Supabase data configured, the public site presents editorially honest empty states. Newly collected stories default to `pending_review`; no AI output is published unless an administrator changes the policy explicitly.
+The app intentionally does not ship fabricated stories, demo headlines, guessed feeds, or fake tool listings. Without Supabase, public news can still load from verified publisher RSS feeds and the fallback tool directory; unsupported or failed feeds remain unavailable rather than being replaced with sample content. Newly collected database stories default to `pending_review`; no AI output is published unless an administrator changes the policy explicitly.
 
 ## Requirements
 
@@ -24,12 +24,12 @@ Set the values described below in `.env.local`, then start the app:
 npm run dev
 ```
 
-Open `http://localhost:3000`. If Supabase is not configured, public pages still load and clearly show empty content states; admin sign-in and data-backed features require credentials.
+Open `http://localhost:3000`. The public site can show live publisher RSS content and the verified tool directory without Supabase; saving news, admin, Gemini summaries, and persistent scheduling require real service credentials.
 
 ## Supabase setup
 
 1. Create a Supabase project and copy its project URL, anon/public key, and service-role key.
-2. In the Supabase SQL editor, run `supabase/migrations/202612240001_initial.sql`, then `supabase/migrations/202612240002_seed_verified_directory.sql`. The first migration creates the schema, indexes, RLS policies, run-lock functions, triggers, and the eight editorial categories. The second adds official source registration records with feeds left disabled and a verified public AI tools directory. It adds no publisher feeds because an actual feed URL must be confirmed from that publisher before enabling it.
+2. In the Supabase SQL editor, run migrations `202612240001_initial.sql`, `202612240002_seed_verified_directory.sql`, and `202612240003_article_and_tool_details.sql` in order. They create the schema, RLS policies, categories, feed registry, verified AI tool directory, article author/image/tag/summary-origin fields, and tool feature/pricing fields. Confirm publisher terms before enabling any seeded feed.
 3. Configure Supabase Auth email/password sign-in. Create an editor account through the Auth dashboard.
 4. Add that user's UUID to the admin allowlist from the SQL editor:
 
@@ -60,14 +60,17 @@ Open `http://localhost:3000`. If Supabase is not configured, public pages still 
 
 ## Publisher feeds and collection
 
-The feed registry starts empty. Before adding a source, verify the feed URL on the publisher's own website, confirm its terms permit feed ingestion, and configure its name and official homepage in **Admin → Source registry**. Feed URLs must use HTTPS and a domain in the maintained allowlist in `lib/urls.ts` (OpenAI, Anthropic, Google/DeepMind, Microsoft, Meta, NVIDIA, Hugging Face, arXiv, or TechCrunch). The list permits hostnames, not guessed feed paths. Source records default to disabled.
+The source registry includes confirmed feed endpoints for some official and reputable publishers, but they remain disabled for database ingestion until an administrator confirms the publisher's terms and explicitly enables them. Feed URLs must use HTTPS and a domain in the maintained allowlist in `lib/urls.ts`; a permitted hostname does not mean every path is a feed or that permission to persist its content has been granted.
 
-When Supabase is not configured or no database articles exist, the public site uses a bounded live fallback feed for source-attributed OpenAI, Google AI, TechCrunch AI, and Hugging Face reporting. These fallback items use publisher titles, publication dates, excerpts, and canonical URLs only; they are never invented or presented as Gemini-generated analysis. Supabase remains the authoritative data source once articles and tools are migrated and configured.
+When Supabase is not configured or has no matching published articles, the public site uses bounded live RSS feeds from OpenAI, Google AI, Google DeepMind, Meta, Microsoft, NVIDIA, Hugging Face, Berkeley AI Research, MIT Technology Review, and TechCrunch AI/robotics/venture. Feeds are filtered to AI coverage where the source feed is broader. Fallback items use publisher titles, original publication dates, excerpts, author/category/image metadata when actually supplied, and canonical source links; excerpts are labeled as publisher content, not Gemini summaries. Cross-feed duplicates are suppressed and fetched data is cached briefly. Supabase remains the persistent source of truth when credentials and migrations are configured.
+
+The homepage's "Trending AI stories" uses independent publisher coverage as its only ranking signal and displays the publisher count. It does not imply audience popularity; no page-view tracking is configured. If no story has multi-publisher coverage, the page says so rather than inventing a ranking.
 
 For each enabled feed the collector:
 
 - rejects unapproved hosts and redirects, enforces time and response-size limits, and accepts only XML/RSS/Atom responses;
 - keeps the publisher's link and original date, deduplicates canonical URLs and normalized headlines, and skips thin excerpts;
+- stores source author, feed topic tags, feed-provided images with source attribution, and an explicit summary origin;
 - asks Gemini for validated original summaries, plain-language context, highlights, relevance, and one editorial category;
 - records source errors and Gemini token usage, then places relevant stories in the review queue by default;
 - serializes runs using a database-backed active-run index, writes a daily edition from published stories, and reports run totals.

@@ -70,10 +70,14 @@ export async function collectNews(triggeredBy = "scheduler") {
             title: item.title, slug: `${slugBase}-${randomUUID().slice(0, 8)}`,
             summary: analysis.summary, explanation: analysis.explanation,
             what_happened: analysis.whatHappened, why_it_matters: analysis.whyItMatters,
-            highlights: analysis.highlights, canonical_url: item.link,
+            highlights: analysis.highlights, tags: item.categories || [],
+            author_name: item.author || null,
+            summary_origin: "ai_generated",
+            canonical_url: item.link,
             source_published_at: sourcePublishedAt,
             published_at: status === "published" ? new Date().toISOString() : null,
-            image_url: imageUrl, category_id: category.id,
+            image_url: imageUrl, image_attribution: imageUrl ? source.name : null,
+            category_id: category.id,
             source_id: source.id, status, read_time_minutes: 3
           });
           if (insertError) {

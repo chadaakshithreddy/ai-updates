@@ -23,6 +23,8 @@ export default async function ToolDetailPage({ params }: { params: Promise<{ slu
         <h1 className="font-display mt-2 flex flex-wrap items-center gap-2 text-4xl font-semibold tracking-[-.07em] md:text-6xl">{tool.name}{tool.is_verified && <BadgeCheck aria-label="Verified by AI Updates" className="text-orange-dark" size={24} />}</h1>
         <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-muted">{tool.is_verified ? "Verified listing" : "Unverified listing"}</p>
         <p className="mt-6 max-w-2xl text-lg leading-8 text-muted">{tool.description}</p>
+        <p className="mt-4 text-sm text-muted">Pricing: {tool.pricing_model && tool.pricing_model !== "unknown" ? tool.pricing_model : "not verified; see provider"}</p>
+        {tool.features?.length ? <section className="mt-7"><h2 className="font-display text-lg font-semibold">Features</h2><ul className="mt-3 grid gap-2 sm:grid-cols-2">{tool.features.map((feature) => <li key={feature} className="rounded-xl border border-line bg-cream px-4 py-3 text-sm">{feature}</li>)}</ul></section> : null}
         <a href={tool.website_url} target="_blank" rel="noopener noreferrer" className="focus-ring mt-8 inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3.5 text-sm font-semibold text-white hover:bg-orange-dark">Visit the official website <ExternalLink size={15} /></a>
         <p className="mt-3 break-all text-xs text-muted">Destination: {tool.website_url}</p>
         <div className="mt-10 border-t border-line pt-5 text-xs leading-5 text-muted"><ArrowUpRight className="mr-1 inline text-orange-dark" size={13} /> Listings are information, not endorsements. Review the provider’s terms and privacy policy before using any AI product.</div>

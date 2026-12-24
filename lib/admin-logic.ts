@@ -26,6 +26,8 @@ export function buildArticleDraft(input: z.infer<typeof ManualArticleSchema>) {
     slug: `${slugBase || "story"}-${randomUUID().slice(0, 8)}`,
     status: "draft" as const,
     highlights: [] as string[],
+    tags: [] as string[],
+    summary_origin: "editor_written" as const,
     read_time_minutes: 3
   };
 }

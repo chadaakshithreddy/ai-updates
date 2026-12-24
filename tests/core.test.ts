@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseFeed } from "@/lib/feeds";
 import { validateExternalUrl, validateHttpLink } from "@/lib/urls";
-import { canonicalizeUrl, findDuplicate, normalizeHeadline } from "@/lib/dedupe";
+import { areHeadlinesSimilar, canonicalizeUrl, findDuplicate, normalizeHeadline } from "@/lib/dedupe";
 import { validateGeminiResponse } from "@/lib/gemini";
 import { articleStatusUpdate, buildArticleDraft, isAdminMember, ManualArticleSchema, sourcePublicationTimestamp } from "@/lib/admin-logic";
 import { filterArticlesByCategory, filterSearchRecords, isKnownCategory, normalizeSearchQuery } from "@/lib/search";
 import { initialArticleStatus, isCronAuthorized } from "@/lib/publish-policy";
 import { filterFallbackTools, FALLBACK_TOOLS } from "@/lib/fallback-tools";
-import { buildFallbackArticle, categoryForFallbackArticle } from "@/lib/fallback-news";
+import { buildFallbackArticle, categoryForFallbackArticle, groupFallbackArticlesByCoverage } from "@/lib/fallback-news";
 
 const originalFetch = globalThis.fetch;
 
@@ -18,13 +18,16 @@ afterEach(() => {
 
 describe("feed parsing and source URL policy", () => {
   it("parses publisher-provided RSS without losing title or original date", async () => {
-    const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>OpenAI</title><link>https://openai.com</link><description>News</description><item><title>A new AI research release</title><link>https://openai.com/index/research-release/</link><pubDate>Tue, 24 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[An original publisher excerpt with useful details about the announcement.]]></description></item></channel></rss>`;
+    const xml = `<?xml version="1.0"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>OpenAI</title><link>https://openai.com</link><description>News</description><item><title>A new AI research release</title><link>https://openai.com/index/research-release/</link><author><name>Research team</name></author><category>Research</category><pubDate>Tue, 24 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[An original publisher excerpt with useful details about the announcement.]]></description><media:content url="https://openai.com/research.jpg" medium="image"/></item></channel></rss>`;
     globalThis.fetch = vi.fn().mockResolvedValue(new Response(xml, { status: 200, headers: { "content-type": "application/rss+xml" } }));
     const entries = await parseFeed("https://openai.com/news.xml");
     expect(entries).toHaveLength(1);
     expect(entries[0].title).toBe("A new AI research release");
     expect(entries[0].isoDate).toBeTruthy();
     expect(entries[0].link).toBe("https://openai.com/index/research-release/");
+    expect(entries[0].author).toBe("Research team");
+    expect(entries[0].categories).toContain("Research");
+    expect(entries[0].imageUrl).toBe("https://openai.com/research.jpg");
   });
 
   it("retries rate-limited feeds once and enforces the declared size before reading", async () => {
@@ -48,6 +51,8 @@ describe("feed parsing and source URL policy", () => {
     expect(() => validateExternalUrl("https://127.0.0.1/feed.xml")).toThrow();
     expect(() => validateExternalUrl("https://openai.com@127.0.0.1/feed.xml")).toThrow();
     expect(validateExternalUrl("https://blog.openai.com/rss.xml").hostname).toBe("blog.openai.com");
+    expect(validateExternalUrl("https://bair.berkeley.edu/blog/feed.xml").hostname).toBe("bair.berkeley.edu");
+    expect(validateExternalUrl("https://www.technologyreview.com/topic/artificial-intelligence/feed/").hostname).toBe("www.technologyreview.com");
     expect(validateHttpLink("https://127.0.0.1/private")).toBeNull();
     expect(validateHttpLink("https://localhost/image.png")).toBeNull();
     expect(validateHttpLink("https://openai.com@attacker.example/story")).toBeNull();
@@ -64,6 +69,8 @@ describe("duplicate detection", () => {
     expect(findDuplicate({ title: "NEW model", link: "https://openai.com/another" }, [
       { title: "New model!", canonical_url: "https://openai.com/story" }
     ])).toBe(true);
+    expect(areHeadlinesSimilar("OpenAI releases new reasoning model", "OpenAI releases a new reasoning model")).toBe(true);
+    expect(areHeadlinesSimilar("AI model released today", "AI model released yesterday")).toBe(false);
   });
 });
 
@@ -143,10 +150,10 @@ describe("search and category filters", () => {
   });
 
   it("provides only verified official-directory fallbacks when database data is unavailable", () => {
-    expect(FALLBACK_TOOLS.length).toBeGreaterThanOrEqual(8);
-    expect(FALLBACK_TOOLS.every((tool) => tool.is_verified && tool.website_url.startsWith("https://"))).toBe(true);
+    expect(FALLBACK_TOOLS.length).toBeGreaterThanOrEqual(19);
+    expect(FALLBACK_TOOLS.every((tool) => tool.is_verified && tool.website_url.startsWith("https://") && tool.pricing_model === "unknown")).toBe(true);
     expect(filterFallbackTools("coding", "").map((tool) => tool.slug)).toContain("github-copilot");
-    expect(filterFallbackTools("", "Assistants")).toHaveLength(3);
+    expect(filterFallbackTools("", "AI Chatbots")).toHaveLength(5);
   });
 
   it("builds source-attributed fallback news without inventing article fields", () => {
@@ -154,14 +161,39 @@ describe("search and category filters", () => {
       title: "A new robotics research model",
       link: "https://openai.com/index/robotics-model",
       isoDate: "2026-12-24T10:00:00.000Z",
-      contentSnippet: "<p>Researchers published a new model for robotic planning.</p>"
+      contentSnippet: "<p>Researchers published a new model for robotic planning.</p>",
+      author: "Research team",
+      categories: ["Robotics", "Research"],
+      imageUrl: "https://openai.com/robotics.jpg"
     }, { name: "OpenAI", homepage: "https://openai.com" });
     expect(article.canonical_url).toBe("https://openai.com/index/robotics-model");
     expect(article.source_published_at).toBe("2026-12-24T10:00:00.000Z");
     expect(article.sources?.name).toBe("OpenAI");
+    expect(article.author_name).toBe("Research team");
+    expect(article.tags).toEqual(["Robotics", "Research"]);
+    expect(article.image_url).toBe("https://openai.com/robotics.jpg");
+    expect(article.image_attribution).toBe("OpenAI");
+    expect(article.summary_origin).toBe("publisher_excerpt");
+    expect(article.created_at).not.toBe(article.source_published_at);
     expect(article.summary).toContain("robotic planning");
     expect(article.explanation).toBeNull();
     expect(categoryForFallbackArticle("Robotics and agents", "")).toBe("robotics");
+  });
+
+  it("counts independent publisher coverage without treating duplicate feeds as separate publishers", () => {
+    const story = (source: string, url: string) => buildFallbackArticle({
+      title: "Researchers announce a new AI reasoning model",
+      link: url,
+      contentSnippet: "The research team described the new system and its capabilities."
+    }, { name: source, homepage: `https://${source.toLowerCase().replace(/\s+/g, "")}.example` });
+    const grouped = groupFallbackArticlesByCoverage([
+      story("OpenAI", "https://openai.com/news/reasoning-model"),
+      story("OpenAI", "https://openai.com/blog/reasoning-model"),
+      story("MIT Technology Review", "https://www.technologyreview.com/reasoning-model")
+    ]);
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].coverage_count).toBe(2);
+    expect(grouped[0].coverage_sources).toEqual(["OpenAI", "MIT Technology Review"]);
   });
 });
 
