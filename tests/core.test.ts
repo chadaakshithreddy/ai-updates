@@ -6,6 +6,7 @@ import { validateGeminiResponse } from "@/lib/gemini";
 import { articleStatusUpdate, buildArticleDraft, isAdminMember, ManualArticleSchema, sourcePublicationTimestamp } from "@/lib/admin-logic";
 import { filterArticlesByCategory, filterSearchRecords, isKnownCategory, normalizeSearchQuery } from "@/lib/search";
 import { initialArticleStatus, isCronAuthorized } from "@/lib/publish-policy";
+import { filterFallbackTools, FALLBACK_TOOLS } from "@/lib/fallback-tools";
 
 const originalFetch = globalThis.fetch;
 
@@ -138,6 +139,13 @@ describe("search and category filters", () => {
       { categories: { slug: "models", name: "AI Models" } },
       { categories: { slug: "research", name: "Research" } }
     ], "research")).toHaveLength(1);
+  });
+
+  it("provides only verified official-directory fallbacks when database data is unavailable", () => {
+    expect(FALLBACK_TOOLS.length).toBeGreaterThanOrEqual(8);
+    expect(FALLBACK_TOOLS.every((tool) => tool.is_verified && tool.website_url.startsWith("https://"))).toBe(true);
+    expect(filterFallbackTools("coding", "").map((tool) => tool.slug)).toContain("github-copilot");
+    expect(filterFallbackTools("", "Assistants")).toHaveLength(3);
   });
 });
 

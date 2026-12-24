@@ -29,7 +29,7 @@ Open `http://localhost:3000`. If Supabase is not configured, public pages still 
 ## Supabase setup
 
 1. Create a Supabase project and copy its project URL, anon/public key, and service-role key.
-2. In the Supabase SQL editor, run `supabase/migrations/202612240001_initial.sql`. The migration creates the schema, indexes, RLS policies, run-lock functions, triggers, and the eight editorial categories. It deliberately adds no publisher feeds because a feed URL must be confirmed from that publisher before enabling it.
+2. In the Supabase SQL editor, run `supabase/migrations/202612240001_initial.sql`, then `supabase/migrations/202612240002_seed_verified_directory.sql`. The first migration creates the schema, indexes, RLS policies, run-lock functions, triggers, and the eight editorial categories. The second adds official source registration records with feeds left disabled and a verified public AI tools directory. It adds no publisher feeds because an actual feed URL must be confirmed from that publisher before enabling it.
 3. Configure Supabase Auth email/password sign-in. Create an editor account through the Auth dashboard.
 4. Add that user's UUID to the admin allowlist from the SQL editor:
 

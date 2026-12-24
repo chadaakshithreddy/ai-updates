@@ -1,6 +1,7 @@
 import "server-only";
 import { createPublicClient } from "@/lib/supabase/public";
 import type { Article, ToolListing } from "@/lib/types";
+import { FALLBACK_TOOLS, filterFallbackTools } from "@/lib/fallback-tools";
 
 function isUnavailableError(error: unknown) {
   if (error instanceof TypeError) return true;
@@ -67,7 +68,7 @@ export async function getArticleBySlug(slug: string): Promise<Article | null> {
 
 export async function getTools(options: { search?: string; category?: string } = {}): Promise<ToolListing[]> {
   const supabase = createPublicClient();
-  if (!supabase) return [];
+  if (!supabase) return filterFallbackTools(options.search, options.category);
   try {
     let query = supabase.from("ai_tools").select("*").eq("is_public", true)
       .order("is_featured", { ascending: false }).order("name");
@@ -75,29 +76,30 @@ export async function getTools(options: { search?: string; category?: string } =
     if (options.category?.trim()) query = query.eq("category", options.category.trim());
     const { data, error } = await query.limit(50);
     if (error) {
-      if (isUnavailableError(error)) return [];
+      if (isUnavailableError(error)) return filterFallbackTools(options.search, options.category);
       throw new Error(`Could not load AI tools: ${error.message}`);
     }
-    return (data ?? []) as ToolListing[];
+    const tools = (data ?? []) as ToolListing[];
+    return tools.length ? tools : filterFallbackTools(options.search, options.category);
   } catch (error) {
-    if (isUnavailableError(error)) return [];
+    if (isUnavailableError(error)) return filterFallbackTools(options.search, options.category);
     throw error;
   }
 }
 
 export async function getToolBySlug(slug: string): Promise<ToolListing | null> {
   const supabase = createPublicClient();
-  if (!supabase) return null;
+  if (!supabase) return FALLBACK_TOOLS.find((tool) => tool.slug === slug) ?? null;
   try {
     const { data, error } = await supabase.from("ai_tools").select("*")
       .eq("slug", slug).eq("is_public", true).maybeSingle();
     if (error) {
-      if (isUnavailableError(error)) return null;
+      if (isUnavailableError(error)) return FALLBACK_TOOLS.find((tool) => tool.slug === slug) ?? null;
       throw new Error(`Could not load tool listing: ${error.message}`);
     }
-    return data as ToolListing | null;
+    return (data as ToolListing | null) ?? FALLBACK_TOOLS.find((tool) => tool.slug === slug) ?? null;
   } catch (error) {
-    if (isUnavailableError(error)) return null;
+    if (isUnavailableError(error)) return FALLBACK_TOOLS.find((tool) => tool.slug === slug) ?? null;
     throw error;
   }
 }
